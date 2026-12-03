@@ -86,26 +86,3 @@ supabase db push
 ```
 
 Or apply individual migrations manually via the Supabase SQL Editor.
-
-## Project Structure
-
-
-```
-api/
-├── src/
-│   ├── index.js              # Express app entry point
-│   ├── lib/
-│   │   ├── supabase.js       # Supabase client + auth helpers
-│   ├── v1/
-│   │   ├── index.js          # v1 router
-│   │   ├── health/
-│   │   ├── auth/             # Supabase OAuth routes
-│   │   ├── wallora/          # Wallpaper CRUD + purchases
-│   └── v2/
-│       ├── index.js          # v2 router (identical to v1 + arcade)
-│       ├── ...               # Same modules as v1
-├── supabase/
-│   └── migrations/           # SQL migration files
-├── package.json
-└── .env                      # Local env (gitignored)
-```
