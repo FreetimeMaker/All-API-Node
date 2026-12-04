@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+**/bin
+**/obj
+node_modules
+Tests
+supabase
+.vscode
+.idea
+TestResults
