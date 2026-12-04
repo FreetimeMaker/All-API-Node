@@ -292,18 +292,3 @@ locale fallback/cache behavior, synchronization, webhook security and endpoint
 mapping. It uses HTTP fakes and a bounded loopback server, not live database
 writes. It exits with code 1 on failure; `dotnet test` does not run this executable.
 See `Tests/README.md` for coverage details.
-
-## Layout
-
-```text
-Api/
-  Program.cs                 ASP.NET Core host and middleware
-  Features/                  Auth, Wallora, Blog and Luma endpoints
-  Infrastructure/            Supabase HTTP transport and JSON helpers
-  Metadata/                  Fastlane import, synchronization and webhook
-  wwwroot/assets/            Existing public images
-Tests/                       Executable C# regression tests
-supabase/migrations/         Unchanged historical SQL files
-Dockerfile                   Multi-stage .NET 10 build, non-root runtime
-compose.yaml                 Environment-based local/container deployment
-```
