@@ -1,53 +1,40 @@
-# All API — ASP.NET Core
+# All API
 
 ## This Repo is sponsored by:
 
 [![Sponsor](https://readme.cash/i/49druo4hvl.svg)](https://readme.cash/c/49druo4hvl)
 
-The Freetime Maker backend, migrated from Express/Node.js to **ASP.NET Core on
-.NET 10 LTS**. Supabase remains the database/auth provider. There are no new SQL
-migrations, Node runtime requirements, or third-party .NET runtime packages.
+The central backend for Freetime Maker services, built with Express.js and Node.js 24 LTS. Supabase provides the database and authentication.
 
-## Run with Docker
+## Services
 
-```sh
-cp .env.example .env
-# Set your existing Supabase configuration and server-only secrets in .env.
-docker compose up --build -d
-```
+| Service | Description |
+| --- | --- |
+| **GeoWeather** | OAuth callback and deep-link support |
+| **Wallora** | Wallpaper catalog, purchases, and platform-aware pricing |
+| **Auth** | Supabase OAuth login/logout for the dashboard |
+| **Luma Store** | App and game catalog, ratings, favorites, and Fastlane metadata |
+| **MD-Blog** | Blog posts and categories |
 
-The API is available at `http://localhost:3000`. The multi-stage image runs as a
-non-root user on container port 8080. `.env`, Git history and build artifacts
-are excluded from the image. Do not bake service-role keys or GitHub tokens into
-an image or expose them to browser/Android clients.
-
-Alternatively:
+## Local development
 
 ```sh
-docker build -t all-api .
-docker run --rm --env-file .env -p 3000:8080 all-api
+npm ci
+npm start
 ```
 
-Deploy the container behind an HTTPS reverse proxy. This replaces the former
-Node/Vercel serverless entrypoint; existing Node build/start commands no longer
-apply. Configure `TRUSTED_PROXIES` with the actual proxy IPs if the proxy supplies
-`X-Forwarded-Proto`. Arbitrary clients' forwarded headers are not trusted.
+The server reads `.env` and defaults to port 3000. Use `PORT` to override it.
 
-## Local .NET development
+## Node.js hosting
 
-Install a .NET 10 SDK compatible with `global.json`, then:
+Select Node.js 24 on your hosting provider. Use `npm ci --omit=dev` as the
+install command and `npm start` as the start command. The Express entry point
+is `src/index.js`; no separate build step is required. Set Supabase credentials
+and webhook secrets in the host's environment settings, then check `/v2/health`.
 
-```sh
-dotnet build AllApi.slnx --configuration Release
-dotnet run --project Api/AllApi.csproj
-```
-
-Local development defaults to port 3000. `PORT`, `ASPNETCORE_URLS`, and
-`ASPNETCORE_HTTP_PORTS` are supported; the Docker image uses port 8080.
-Configuration comes from ASP.NET Core configuration/environment variables.
-Unlike the old Node app, local `dotnet run` does **not** automatically load
-`.env`; export your variables or use your IDE's launch configuration. Docker
-Compose loads `.env` via `env_file`.
+The project follows the original Express layout: `src/v1` contains the legacy
+routes, `src/v2` contains the current routes, `src/lib` contains shared services,
+`src/assets` serves the existing images, and `supabase` keeps the existing database migrations.
 
 ## Configuration
 
@@ -199,6 +186,19 @@ are sanitized. Gameplay service tables (achievements, saves, economy, analytics,
 notifications, Live Ops, account links and leaderboards) are not exposed by these
 catalog endpoints.
 
+## Public API cache
+
+Successful public JSON reads for Luma apps, games, developers, ratings, reviews,
+and the blog are cacheable for 15 seconds in the browser and 60 seconds on
+Vercel's CDN. CDN hits avoid invoking the Express function. Requests with an
+Authorization header, responses with session cookies, errors, personal routes,
+and writes are not opted in. Public reads do not vary by session cookie.
+
+Writes and Fastlane webhooks do not purge Vercel's cache: cached responses can
+remain visible until their lifetime ends. The existing Fastlane source cache is
+separate. After deploying, request the same public URL twice without credentials
+and look for `x-vercel-cache: HIT` (the cache is regional).
+
 ## Fastlane: every language, submission and update
 
 All valid language directories under `fastlane/metadata/android` are imported.
@@ -251,7 +251,7 @@ artifact events synchronize that separately.
 
 Webhooks execute **after** the originating database write. This is eventual
 synchronization, not a publication gate. A publisher that must wait before
-approval should call `IMetadataSyncService.SyncRecordAsync` inline. The external
+approval should call `syncRecord()` from `src/lib/sync-luma-metadata.js` inline. The external
 publishing worker is not included here. Monitor webhook delivery failures and
 retry them; do not assume Supabase's webhook transport retries automatically.
 
@@ -262,18 +262,12 @@ No new database schema, RPC, trigger SQL file or migration is introduced.
 
 ### Optional repair command
 
-The .NET CLI replaces `node src/lib/sync-luma-metadata.js`:
-
 ```sh
-# Read-only preview of existing published apps
-dotnet run --project Api/AllApi.csproj -- --sync-metadata
+# Read-only preview
+npm run sync-metadata
 
-# Explicit writes; requires the dedicated Luma Store service-role key
-dotnet run --project Api/AllApi.csproj -- --sync-metadata --apply
-
-# Same commands with the Docker Compose configuration
-docker compose run --rm api --sync-metadata
-docker compose run --rm api --sync-metadata --apply
+# Apply changes with the dedicated Luma service-role key
+npm run sync-metadata -- --apply
 ```
 
 The CLI exits after completion and returns a nonzero exit code on failure.
@@ -284,11 +278,7 @@ clients receive stored translations after successful synchronization.
 ## Tests
 
 ```sh
-dotnet run --project Tests/AllApi.Tests.csproj --configuration Release
+npm test
 ```
 
-The dependency-free regression executable tests HTTP credential isolation,
-locale fallback/cache behavior, synchronization, webhook security and endpoint
-mapping. It uses HTTP fakes and a bounded loopback server, not live database
-writes. It exits with code 1 on failure; `dotnet test` does not run this executable.
-See `Tests/README.md` for coverage details.
+The tests cover metadata, webhooks, and games without writing to Supabase.
