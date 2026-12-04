@@ -130,21 +130,65 @@ app.Use(async (context, next) =>
 app.UseRouting();
 app.UseCors();
 app.UseStaticFiles();
+const string apiVersion = "2.8.2";
+var v2Endpoints = DiscoveryEndpoints("", includeV2: true);
 app.MapGet("/", () => Results.Json(new {
     message = "Welcome to the All API!",
-    api = new { version = "2.8.2", runtime = "ASP.NET Core", v1 = "/v1",
-                v2 = "/v2", games = "/v2/lumastore/games",
-                metadataWebhook = "/v2/lumastore/metadata/webhook" }
+    api = new Dictionary<
+        string, object> { ["version"] = apiVersion,
+                          ["old v1 endpoints"] = DiscoveryEndpoints("/v1"),
+                          ["v2 endpoints"] =
+                              DiscoveryEndpoints("/v2", includeV2: true) }
 }));
-foreach (var version in new[] { "v1", "v2" })
+app.MapGet("/v1", () => Results.Json(new {
+    message = "This API Version is deprecated please visit /v2 instead of /v1.",
+    version = "1.5.0", endpoints = DiscoveryEndpoints("")
+}));
+app.MapGet("/v2",
+           () => Results.Json(new { message = "Welcome to the All API v2!",
+                                    version = apiVersion,
+                                    endpoints = v2Endpoints }));
+app.MapGet("/v1/health", () => Results.Json(new {
+    status = "ok", service = "All API",
+    timestamp = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'"),
+    checks = new {}
+}));
+app.MapGet("/v2/health", () => Results.Json(new { status = "ok" }));
+
+static Dictionary<string, object> DiscoveryEndpoints(string prefix,
+                                                     bool includeV2 = false)
 {
-    app.MapGet($"/{version}/health",
-               () => Results.Json(new { status = "ok", service = "All API",
-                                        timestamp = DateTimeOffset.UtcNow,
-                                        checks = new {} }));
-    app.MapGet($"/{version}",
-               () => Results.Json(new { message = "Welcome to the All API!",
-                                        version = "2.8.2" }));
+    var endpoints = new Dictionary<
+        string, object> { ["cross endpoints"] =
+                              new { health = prefix + "/health",
+                                    login = prefix + "/auth/login",
+                                    logout = prefix + "/auth/logout" },
+                          ["Wallora endpoints"] =
+                              new { wallpapers =
+                                        prefix + "/wallora/wallpapers" } };
+    if (!includeV2)
+        return endpoints;
+
+    var luma = prefix + "/lumastore";
+    var rating = luma + "/apps/:id/rating/me";
+    var storeEndpoints =
+        new Dictionary<string, string> { ["apps"] = luma + "/apps",
+                                         ["appDetails"] = luma + "/apps/:id",
+                                         ["ratings"] =
+                                             luma + "/apps/:id/ratings",
+                                         ["myRating"] = rating,
+                                         ["setMyRating"] = "PUT " + rating,
+                                         ["deleteMyRating"] =
+                                             "DELETE " + rating };
+    if (prefix.Length == 0)
+        storeEndpoints["resolveSource"] =
+            luma + ("/sources/" +
+                    "resolve?url=<repository-or-direct-url>&platform=Android");
+    endpoints["Luma Store endpoints"] = storeEndpoints;
+    endpoints["MD-Blog endpoints"] =
+        new { posts = "/blog/posts", postDetails = "/blog/posts/:slug",
+              categories = "/blog/categories" };
+    return endpoints;
 }
 app.MapAuthEndpoints();
 app.MapWalloraEndpoints();
