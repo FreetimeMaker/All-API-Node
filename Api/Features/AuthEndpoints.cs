@@ -14,15 +14,17 @@ public static class AuthEndpoints
     {
         foreach (var version in new[] { "v1", "v2" })
         {
-            // Each original router owned a separate process-local account list.
-            var accounts = new List<JsonObject>();
-            var gate = new object();
             var group = endpoints.MapGroup($"/{version}/auth");
+            group.AddEndpointFilter(async (invocation, next) =>
+            {
+                invocation.HttpContext.Response.Headers.CacheControl = "no-store";
+                return await next(invocation);
+            });
             group.MapGet("/config", (SupabaseRestClient client) => Results.Json(new
             {
                 configured = client.IsConfigured(),
-                hasUrl = !string.IsNullOrEmpty(client.Configuration["SUPABASE_URL"]),
-                hasAnonKey = !string.IsNullOrEmpty(client.Configuration["SUPABASE_ANON_KEY"])
+                hasUrl = !string.IsNullOrWhiteSpace(client.BaseUrl()),
+                hasAnonKey = !string.IsNullOrWhiteSpace(client.Configuration["SUPABASE_ANON_KEY"] ?? client.Configuration["NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"])
             }));
             group.MapGet("/login", (HttpContext context, SupabaseRestClient client) => Login(context, client, context.Request.Query["provider"].ToString()));
             group.MapGet("/login/{provider}", (string provider, HttpContext context, SupabaseRestClient client) => Login(context, client, provider));
@@ -30,16 +32,20 @@ public static class AuthEndpoints
             group.MapPost("/logout", Logout);
             group.MapGet("/callback", CallbackPage);
             group.MapPost("/callback", Callback);
-            group.MapGet("/me", (HttpContext context, SupabaseRestClient client) => ReadAccounts(context, client, accounts, gate, true));
-            group.MapGet("/linked-accounts", (HttpContext context, SupabaseRestClient client) => ReadAccounts(context, client, accounts, gate, false));
-            group.MapPost("/link-account", (HttpContext context, SupabaseRestClient client) => Link(context, client, accounts, gate));
-            group.MapDelete("/link-account/{accountId}", (string accountId, HttpContext context, SupabaseRestClient client) => Unlink(accountId, context, client, accounts, gate));
+            group.MapGet("/me", (HttpContext context, SupabaseRestClient client) => ReadAccounts(context, client, true));
+            group.MapGet("/linked-accounts", (HttpContext context, SupabaseRestClient client) => ReadAccounts(context, client, false));
+            group.MapPost("/link-account", Link);
+            group.MapDelete("/link-account/{accountId}", Unlink);
         }
     }
 
     private static IResult Error(int status, string error, string message) => Results.Json(new { error, message }, statusCode: status);
     private static string Text(JsonNode? body, string key) => JsonTools.Text(body, key);
-    private static string AuthMessage(ApiException ex) => ex.StatusCode is 401 or 403 ? "Authorization failed" : "Unable to validate Supabase user token";
+    private static IResult AuthenticationFailure(ApiException error) => Error(
+        error.StatusCode is 401 or 403 ? 401 : error.StatusCode is 429 or 503 ? error.StatusCode : 502,
+        "Authentication failed", "Unable to validate Supabase user token");
+    private static IResult OperationFailure(ApiException error, string operation) => Error(
+        error.StatusCode >= 500 ? 502 : error.StatusCode, operation, "Supabase Auth could not complete the operation");
     private static async Task<JsonObject> Body(HttpContext context) => context.Request.ContentLength == 0
         ? new JsonObject() : await context.Request.ReadFromJsonAsync<JsonObject>(context.RequestAborted) ?? new JsonObject();
 
@@ -96,75 +102,79 @@ public static class AuthEndpoints
 
     private static async Task<IResult> Logout(HttpContext context, SupabaseRestClient client)
     {
-        JsonObject? user = null;
-        var header = context.Request.Headers.Authorization.ToString();
-        var token = header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header[7..].Trim() : "";
-        if (token.Length > 0 && client.IsConfigured())
+        (JsonObject User, string Token) session;
+        try { session = await client.AuthenticateAsync(context); }
+        catch (ApiException error) { return AuthenticationFailure(error); }
+        try
         {
-            try { (user, _) = await client.AuthenticateAsync(context); }
-            catch (ApiException) { }
-            try { await client.SendAsync(HttpMethod.Post, "/auth/v1/logout", new[] { new KeyValuePair<string, string?>("scope", "global") }, token: token, cancellationToken: context.RequestAborted); }
-            catch (ApiException) { /* Legacy logout succeeds even when revocation fails. */ }
+            await client.SendAsync(HttpMethod.Post, "/auth/v1/logout",
+                new Dictionary<string, string?> { ["scope"] = "global" }, token: session.Token,
+                cancellationToken: context.RequestAborted);
+            return Results.Json(new { message = "Logout successful", user = new { id = session.User["id"]?.DeepClone(), email = session.User["email"]?.DeepClone() } });
         }
-        return Results.Json(new { message = "Logout successful", user = user is null ? null : new { id = user["id"]?.DeepClone(), email = user["email"]?.DeepClone() } });
+        catch (ApiException error) { return OperationFailure(error, "Logout failed"); }
     }
 
-    private static async Task<IResult> ReadAccounts(HttpContext context, SupabaseRestClient client, List<JsonObject> accounts, object gate, bool me)
+    private static async Task<IResult> ReadAccounts(HttpContext context, SupabaseRestClient client, bool me)
     {
         try
         {
             var (user, _) = await client.AuthenticateAsync(context);
-            JsonObject[] linked;
-            lock (gate) linked = accounts.Where(x => Text(x, "userId") == Text(user, "id")).Select(x => (JsonObject)x.DeepClone()).ToArray();
-            return me ? Results.Json(new { user, linkedAccounts = linked }) : Results.Json(new { count = linked.Length, accounts = linked });
+            var identities = (user["identities"] as JsonArray)?.DeepClone().AsArray() ?? new JsonArray();
+            return me ? Results.Json(new { user, linkedAccounts = identities }) : Results.Json(new { count = identities.Count, accounts = identities });
         }
-        catch (ApiException ex) { return Error(401, "Unauthorized", AuthMessage(ex)); }
+        catch (ApiException error) { return AuthenticationFailure(error); }
     }
 
-    private static async Task<IResult> Link(HttpContext context, SupabaseRestClient client, List<JsonObject> accounts, object gate)
+    private static async Task<IResult> Link(HttpContext context, SupabaseRestClient client)
     {
+        (JsonObject User, string Token) session;
+        try { session = await client.AuthenticateAsync(context); }
+        catch (ApiException error) { return AuthenticationFailure(error); }
         try
         {
-            var (user, _) = await client.AuthenticateAsync(context);
             var body = await Body(context);
-            var accountId = Text(body, "accountId");
-            if (string.IsNullOrWhiteSpace(accountId)) return Error(400, "Validation error", "accountId has to be a non-empty string");
-            var provider = body.ContainsKey("provider") ? body["provider"]?.DeepClone() : JsonValue.Create("supabase");
-            var userId = Text(user, "id");
-            lock (gate)
+            if (body.Any(field => field.Key is not ("provider" or "redirectTo")))
+                return Error(400, "Validation error", "Only provider and redirectTo are accepted; identities are managed by Supabase");
+            var provider = body["provider"] is JsonValue value && value.TryGetValue<string>(out var text) ? text.Trim().ToLowerInvariant() : "";
+            if (!System.Text.RegularExpressions.Regex.IsMatch(provider, @"\A[a-z][a-z0-9:_-]*\z"))
+                return Error(400, "Validation error", "A Supabase OAuth provider is required");
+            var query = new Dictionary<string, string?> { ["provider"] = provider, ["skip_http_redirect"] = "true" };
+            if (body.ContainsKey("redirectTo"))
             {
-                var existing = accounts.FirstOrDefault(x => Text(x, "userId") == userId && Text(x, "accountId") == accountId.Trim() && JsonNode.DeepEquals(x["provider"], provider));
-                if (existing is not null) return Results.Json(new { message = "Account already linked", account = existing.DeepClone() });
-                var account = new JsonObject
-                {
-                    ["id"] = $"acct_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}_{Guid.NewGuid():N}", ["userId"] = userId,
-                    ["accountId"] = accountId.Trim(), ["provider"] = provider,
-                    ["providerUserId"] = body["providerUserId"]?.DeepClone() ?? JsonValue.Create(userId),
-                    ["metadata"] = body.ContainsKey("metadata") ? body["metadata"]?.DeepClone() : new JsonObject(),
-                    ["linkedAt"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
-                };
-                accounts.Add(account);
-                return Results.Json(new { message = "Account linked successfully", account = account.DeepClone() }, statusCode: 201);
+                if (body["redirectTo"] is not JsonValue redirectValue || !redirectValue.TryGetValue<string>(out var redirect) ||
+                    !SafeRedirect(redirect, context.Request, AllowedOrigins(client, context.Request), out var redirectTo))
+                    return Error(400, "Validation error", "redirectTo is not an allowed redirect URL");
+                query["redirect_to"] = redirectTo;
             }
+            // Supabase starts the provider verification flow; no local identity is created.
+            var result = await client.SendAsync(HttpMethod.Get, "/auth/v1/user/identities/authorize", query,
+                token: session.Token, cancellationToken: context.RequestAborted);
+            var url = Text(result, "url");
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var authorize) || authorize.Scheme != "https" || authorize.UserInfo.Length > 0)
+                return Error(502, "Identity linking failed", "Supabase did not return a valid authorization URL");
+            return Results.Json(new { message = "Identity linking initiated", provider, redirectUrl = url });
         }
-        catch (ApiException ex) { return Error(401, "Unauthorized", AuthMessage(ex)); }
+        catch (ApiException error) { return OperationFailure(error, "Identity linking failed"); }
         catch (JsonException) { return Error(400, "Validation error", "Invalid JSON body"); }
     }
 
-    private static async Task<IResult> Unlink(string accountId, HttpContext context, SupabaseRestClient client, List<JsonObject> accounts, object gate)
+    private static async Task<IResult> Unlink(string accountId, HttpContext context, SupabaseRestClient client)
     {
+        (JsonObject User, string Token) session;
+        try { session = await client.AuthenticateAsync(context); }
+        catch (ApiException error) { return AuthenticationFailure(error); }
+        if (!Guid.TryParseExact(accountId, "D", out _)) return Error(400, "Validation error", "A Supabase identity_id UUID is required");
+        var identity = (session.User["identities"] as JsonArray)?.OfType<JsonObject>()
+            .FirstOrDefault(item => Text(item, "identity_id").Equals(accountId, StringComparison.OrdinalIgnoreCase));
+        if (identity is null) return Error(404, "Not found", "Supabase identity was not found for this user");
         try
         {
-            var (user, _) = await client.AuthenticateAsync(context);
-            lock (gate)
-            {
-                var account = accounts.FirstOrDefault(x => Text(x, "userId") == Text(user, "id") && Text(x, "accountId") == accountId);
-                if (account is null) return Error(404, "Not found", "Linked account was not found for this user");
-                accounts.Remove(account);
-                return Results.Json(new { message = "Account unlinked successfully", account = account.DeepClone() });
-            }
+            await client.SendAsync(HttpMethod.Delete, "/auth/v1/user/identities/" + accountId,
+                token: session.Token, cancellationToken: context.RequestAborted);
+            return Results.Json(new { message = "Account unlinked successfully", account = identity.DeepClone() });
         }
-        catch (ApiException ex) { return Error(401, "Unauthorized", AuthMessage(ex)); }
+        catch (ApiException error) { return OperationFailure(error, "Identity unlink failed"); }
     }
 
     private static async Task<IResult> Callback(HttpContext context, SupabaseRestClient client)
@@ -232,7 +242,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:
   const json=await resp.json();
   if(!resp.ok){statusEl.textContent='Login fehlgeschlagen: '+(json.message || 'Serverfehler');loaderEl.style.display='none';redirect(3000);return;}
   statusEl.textContent='Login erfolgreich! Leite weiter...';
-  if(json.access_token){finalTarget.hash=new URLSearchParams({access_token:json.access_token,refresh_token:json.refresh_token || ''}).toString();try{localStorage.setItem('access_token',json.access_token);}catch(_){}}
+  if(json.access_token){finalTarget.hash=new URLSearchParams({access_token:json.access_token,refresh_token:json.refresh_token || ''}).toString();}
   redirect(800);
   setTimeout(()=>{loaderEl.style.display='none';const link=document.createElement('a');link.href=finalTarget.toString();link.textContent='Zurück zur Website';statusEl.replaceChildren(document.createTextNode('Login erfolgreich! '),link);},3000);
  } catch(err){statusEl.textContent='Fehler bei der Verarbeitung: '+err.message;loaderEl.style.display='none';setTimeout(()=>{location.href=finalTarget.toString();},5000);}

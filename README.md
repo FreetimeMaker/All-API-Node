@@ -91,10 +91,51 @@ and camelCase JSON field names are retained. Static images still use `/assets/`.
 
 OAuth callbacks retain the browser/deep-link token handoff. Cross-origin token
 handoff now requires an explicitly allowed origin; same-origin and the existing
-`geoweather://` scheme are supported. Linked accounts retain the original
-process-local storage behavior: they are not persisted or shared across replicas.
+`geoweather://` scheme are supported. Authentication, sessions and linked
+identities are managed exclusively by **Supabase Auth**, not a local account
+registry. The compatibility callback relays Supabase-issued tokens but no longer
+writes a separate `access_token` entry to browser local storage; clients should
+manage their sessions with the Supabase SDK.
 Wallora's official Android app pricing behavior is retained; client headers
 are not proof of payment or a new authorization mechanism.
+
+## Supabase-only authentication
+
+All protected API operations validate the bearer token against the appropriate
+Supabase project's `/auth/v1/user` endpoint. Auth wrappers use the generic
+`SUPABASE_URL` project; Luma endpoints validate against the separate Luma project.
+There are no application-issued JWTs, local user accounts or process-local linked
+accounts. Provider configuration, registration, authentication emails, session
+refresh and identity linking belong to Supabase. This API does not send auth
+emails itself or require a Resend integration.
+
+The existing `/v1/auth` and `/v2/auth` compatibility routes remain:
+
+- `GET /me` returns the current Supabase user plus `linkedAccounts` from that
+  user's `identities`; `GET /linked-accounts` returns `{ count, accounts }` with
+  those same Supabase identities. Each request reads Supabase, and auth responses
+  use `Cache-Control: no-store`.
+- `POST /link-account` now accepts **only** `{ "provider": "github",
+"redirectTo": "https://your-allowed-app/finish" }` (`redirectTo` is optional).
+  It calls Supabase's identity-authorization endpoint with the user's bearer
+  token and returns `{ message, provider, redirectUrl }`. The client must complete
+  that authorization flow; an identity is not fabricated on the API server.
+  Enable manual identity linking and the provider in Supabase, and allow the
+  callback URL both in Supabase and this API's redirect configuration.
+- `DELETE /link-account/{accountId}` now requires the actual Supabase
+  **`identity_id`**, not an arbitrary account/provider ID. Only an identity on
+  the authenticated user's current Supabase record can be passed to Supabase
+  for deletion. Supabase enforces its remaining unlinking constraints.
+- `POST /logout` requires a valid bearer token and calls Supabase logout with
+  `scope=global`. It reports success only after Supabase confirms the operation.
+  Clients should also clear their Supabase SDK session. As with Supabase itself,
+  existing access JWTs may remain valid until expiry after refresh-token revocation.
+
+**Client migration:** remove calls that submit `accountId`, `providerUserId` or
+custom `metadata` to create a local linked-account record; these are rejected.
+Read the real `identity_id` from Supabase identities for unlinking. Old `acct_*`
+identifiers are no longer supported. The former in-memory records were not
+verified Supabase identities and are not migrated or persisted.
 
 ## Luma Store Games
 

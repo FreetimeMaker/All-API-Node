@@ -14,6 +14,7 @@ using Regression;
 
 var tests = new List<(string Name, Func<Task> Run)>();
 GamesTests.Register(tests);
+AuthTests.Register(tests);
 void Test(string name, Func<Task> run) => tests.Add((name, run));
 MetadataSyncService Sync(DatabaseFake db, MetadataFake metadata) => new(db.Client, metadata, NullLogger<MetadataSyncService>.Instance);
 
