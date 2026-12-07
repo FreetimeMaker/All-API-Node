@@ -9,11 +9,25 @@ const context = {
     require: createRequire(import.meta.url),
     module: { exports: {} },
 }
-runInNewContext(`${source}\nmodule.exports = normalizeApp`, context)
-const normalizeApp = context.module.exports
+runInNewContext(
+    `${source}\nmodule.exports = { normalizeApp, assetPlatform }`,
+    context
+)
+const { normalizeApp, assetPlatform } = context.module.exports
+
+test('MSIX and AppImage are not recognized as supported release formats', () => {
+    for (const name of [
+        'app.msix',
+        'APP.MSIX',
+        'app.AppImage',
+        'app.appimage',
+    ]) {
+        assert.equal(assetPlatform(name), 'Other')
+    }
+})
 
 for (const [platform, extensions] of [
-    ['Windows', ['exe', 'msi', 'msix']],
+    ['Windows', ['exe', 'msi']],
     ['Linux', ['rpm', 'deb']],
 ]) {
     for (const extension of extensions) {
