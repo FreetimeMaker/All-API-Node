@@ -3,5 +3,11 @@
     tabWidth: 4,
     semi: false,
     singleQuote: true,
-    plugins: [prettier-plugin-markdown-compact-tables, prettier-plugin-yaml],
+    overrides: [{ files: '*.sql', options: { language: postgresql } }],
+    plugins:
+        [
+            prettier-plugin-markdown-compact-tables,
+            prettier-plugin-yaml,
+            prettier-plugin-sql,
+        ],
 }

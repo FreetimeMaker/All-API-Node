@@ -11,8 +11,10 @@ const {
 
 function normalizeApp(app, requestedPlatform = null) {
     const platforms = Array.isArray(app.platforms)
-        ? app.platforms.filter(
-              (p) => (p.platform || '').toLowerCase() === 'android'
+        ? app.platforms.filter((p) =>
+              ['android', 'windows', 'linux'].includes(
+                  (p.platform || '').toLowerCase()
+              )
           )
         : []
     const selectedPlatform = requestedPlatform
@@ -21,7 +23,11 @@ function normalizeApp(app, requestedPlatform = null) {
                   (p.platform || '').toLowerCase() ===
                   String(requestedPlatform).toLowerCase()
           )
-        : platforms[0] || null
+        : platforms.find(
+              (p) => (p.platform || '').toLowerCase() === 'android'
+          ) ||
+          platforms[0] ||
+          null
 
     return {
         ...app,
