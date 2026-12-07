@@ -4,7 +4,7 @@
 
 [![Sponsor](https://readme.cash/i/49druo4hvl.svg)](https://readme.cash/c/49druo4hvl)
 
-The central backend for Freetime Maker services, built with Express.js and Node.js 24 LTS. Supabase provides the database and authentication.
+The central backend for Freetime Maker services, built with TypeScript, Express.js and Node.js 24 LTS. Supabase provides the database and authentication.
 
 ## Services
 
@@ -20,17 +20,48 @@ The central backend for Freetime Maker services, built with Express.js and Node.
 
 ```sh
 npm ci
-npm start
+npm run dev
 ```
 
 The server reads `.env` and defaults to port 3000. Use `PORT` to override it.
 
+## Build and validation
+
+```sh
+npm run typecheck
+npm test
+npm run build
+npm start
+```
+
+Production code lives in `.ts` files. TypeScript compiles it to CommonJS in
+`dist/`; existing JavaScript tests are copied there and run against the compiled
+modules. The build also copies images to `dist/assets` and `public/assets`.
+Database rows without generated Supabase schema types remain permissively typed;
+full strict mode is not enabled yet.
+
+## Vercel hosting
+
+Vercel supports the Express entry point `src/index.ts` directly. The included
+`vercel.json` selects Express and runs `npm run build`. Select Node.js 24 and
+install development dependencies during the build (`npm ci`, not
+`npm ci --omit=dev`). No custom rewrites or separate API wrapper are needed.
+The exported Express application handles the existing routes and `/api` aliases.
+Vercel serves the generated `public/assets` directory through its CDN because
+`express.static()` is not supported by Vercel's Express integration.
+
+Set Supabase credentials and webhook secrets in Vercel's environment settings,
+then check `/v2/health` after deploying. A live Vercel deployment is still needed
+to verify the project's environment variables and webhook configuration.
+
 ## Node.js hosting
 
-Select Node.js 24 on your hosting provider. Use `npm ci --omit=dev` as the
-install command and `npm start` as the start command. The Express entry point
-is `src/index.js`; no separate build step is required. Set Supabase credentials
-and webhook secrets in the host's environment settings, then check `/v2/health`.
+Select Node.js 24 on your hosting provider. Use `npm ci && npm run build` during
+build and `npm start` to run `dist/index.js`. Development dependencies are needed
+for compilation; a runtime-only deployment may install with `npm ci --omit=dev`
+after receiving the compiled `dist` directory and root `package.json`.
+Set Supabase credentials and webhook secrets in the host's environment settings,
+then check `/v2/health`.
 
 The project follows the original Express layout: `src/v1` contains the legacy
 routes, `src/v2` contains the current routes, `src/lib` contains shared services,
@@ -251,7 +282,7 @@ artifact events synchronize that separately.
 
 Webhooks execute **after** the originating database write. This is eventual
 synchronization, not a publication gate. A publisher that must wait before
-approval should call `syncRecord()` from `src/lib/sync-luma-metadata.js` inline. The external
+approval should call `syncRecord()` from `src/lib/sync-luma-metadata.ts` inline. The external
 publishing worker is not included here. Monitor webhook delivery failures and
 retry them; do not assume Supabase's webhook transport retries automatically.
 

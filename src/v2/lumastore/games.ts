@@ -1,9 +1,24 @@
-const express = require('express')
-const { isIP } = require('node:net')
-const {
+import express = require('express')
+import type { Request, Response, NextFunction } from 'express'
+import { isIP } from 'node:net'
+interface GameInput {
+    title: string
+    description: string
+    instructions: string
+    category: string
+    platform: string
+    status: string
+    play_url: string | null
+    download_url: string | null
+    cover_url: string | null
+    source_url: string | null
+    developer_id?: string
+}
+type GameValidation = { data?: GameInput; errors?: Record<string, string> }
+import {
     getLumaStoreSupabaseClient,
     getLumaStoreAuthenticatedUser,
-} = require('../../lib/supabase')
+} from '../../lib/supabase'
 
 const router = express.Router()
 const lumaUrl =
@@ -32,15 +47,16 @@ const editable = new Set([
     ...urlFields,
 ])
 const control = /\p{Cc}/u
-const trim = (text) => text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
-const gameId = (id) =>
+const trim = (text: string): string =>
+    text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
+const gameId = (id: unknown): id is string =>
     typeof id === 'string' &&
     id.length === 36 &&
     /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
-const error = (res, status, message) =>
+const error = (res: Response, status: number, message: string) =>
     res.status(status).json({ error: message })
 
-function configured(key) {
+function configured(key: string | undefined) {
     try {
         const url = new URL(lumaUrl)
         return (
@@ -62,7 +78,7 @@ function catalog() {
     return getLumaStoreSupabaseClient()
 }
 
-function validateUrl(value, requestOrigin) {
+function validateUrl(value: unknown, requestOrigin: string): string | null {
     if (
         typeof value !== 'string' ||
         value.length > 2048 ||
@@ -105,7 +121,10 @@ function validateUrl(value, requestOrigin) {
     return url.href
 }
 
-function validateInput(raw, origin) {
+function validateInput(
+    raw: Record<string, any>,
+    origin: string
+): GameValidation {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         return { errors: { input: 'Expected a game object.' } }
     }
@@ -172,20 +191,20 @@ function validateInput(raw, origin) {
     }
 }
 
-function searchFilter(search) {
+function searchFilter(search: string) {
     // Escape LIKE metacharacters first, then quote the PostgREST filter literal.
     const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`
     const literal = `"${like.replace(/[\\"]/g, '\\$&')}"`
     return `title.ilike.${literal},description.ilike.${literal}`
 }
 
-router.use((req, res, next) => {
+router.use((req: Request, res: Response, next: NextFunction) => {
     if (req.method !== 'GET') res.set('Cache-Control', 'no-store')
     next()
 })
 
-router.get('/', async (req, res) => {
-    const query = new Map()
+router.get('/', async (req: Request, res: Response) => {
+    const query = new Map<string, string>()
     const start = req.url.indexOf('?')
     if (start !== -1) {
         for (const [key, value] of new URLSearchParams(
@@ -240,7 +259,7 @@ router.get('/', async (req, res) => {
     }
 })
 
-router.get('/:id', async (req, res) => {
+router.get('/:id', async (req: Request, res: Response) => {
     if (!gameId(req.params.id)) return error(res, 400, 'Invalid game id.')
     try {
         const client = catalog()
@@ -263,7 +282,7 @@ router.get('/:id', async (req, res) => {
 
 const readBody = express.text({ type: () => true, limit: 30_000_000 })
 
-router.post('/', async (req, res) => {
+router.post('/', async (req: Request, res: Response) => {
     let owner
     try {
         const authorization = req.headers.authorization || ''
@@ -282,7 +301,7 @@ router.post('/', async (req, res) => {
     if (!configured(key))
         return error(res, 503, 'Game publishing is not configured.')
     const alreadyParsed = req.body !== undefined
-    const save = async (parseError) => {
+    const save = async (parseError?: { status?: number }) => {
         let input
         try {
             if (parseError)
@@ -320,7 +339,7 @@ router.post('/', async (req, res) => {
             } else {
                 data.developer_id = owner
             }
-            const headers = {
+            const headers: Record<string, string> = {
                 apikey: key,
                 'Content-Type': 'application/json',
                 Prefer: 'return=representation',
@@ -349,4 +368,4 @@ router.post('/', async (req, res) => {
     return alreadyParsed ? save() : readBody(req, res, save)
 })
 
-module.exports = router
+export = router

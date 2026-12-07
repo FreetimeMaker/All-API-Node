@@ -1,4 +1,5 @@
-const express = require('express')
+import express = require('express')
+import type { Request, Response, NextFunction } from 'express'
 const router = express.Router()
 const health = require('./health/health')
 const supabaseRoutes = require('./auth/supabase')
@@ -8,25 +9,34 @@ const walloraWallpapers = require('./wallora/wallpapers')
 // { default: <router> }, { default: { default: <router> } }, Memo-Wrapper-
 // Funktion oder direkt die Funktion. asRouter entpackt rekursiv bis zum echten
 // express.Router (max. 5 Ebenen, um zyklische Strukturen auszuschließen).
-const asRouter = (m) => {
-    for (let d = 0; d < 5 && m != null; d++) {
-        if (typeof m === 'function') {
-            if (typeof m.use === 'function' && typeof m.get === 'function')
-                return m
-            m = m()
-            continue
-        }
-        if (typeof m.default === 'function') {
+type RouterModule =
+    express.Router | { default?: RouterModule } | (() => RouterModule)
+const asRouter = (module: RouterModule): express.Router | null => {
+    let value: unknown = module
+    for (let depth = 0; depth < 5 && value != null; depth++) {
+        if (typeof value === 'function') {
+            const candidate = value as express.Router
             if (
-                typeof m.default.use === 'function' &&
-                typeof m.default.get === 'function'
+                typeof candidate.use === 'function' &&
+                typeof candidate.get === 'function'
             )
-                return m.default
-            m = m.default()
+                return candidate
+            value = (value as () => unknown)()
             continue
         }
-        if (m.default && typeof m.default === 'object') {
-            m = m.default
+        const wrapped = value as { default?: unknown }
+        if (typeof wrapped.default === 'function') {
+            const candidate = wrapped.default as express.Router
+            if (
+                typeof candidate.use === 'function' &&
+                typeof candidate.get === 'function'
+            )
+                return candidate
+            value = (wrapped.default as () => unknown)()
+            continue
+        }
+        if (wrapped.default && typeof wrapped.default === 'object') {
+            value = wrapped.default
             continue
         }
         return null
@@ -38,7 +48,7 @@ router.use('/health', asRouter(health))
 router.use('/auth', asRouter(supabaseRoutes))
 router.use('/wallora/wallpapers', asRouter(walloraWallpapers))
 
-router.get('/', (req, res) => {
+router.get('/', (req: Request, res: Response) => {
     res.json({
         version: '1.5.0',
         message:
@@ -56,4 +66,4 @@ router.get('/', (req, res) => {
     })
 })
 
-module.exports = router
+export = router

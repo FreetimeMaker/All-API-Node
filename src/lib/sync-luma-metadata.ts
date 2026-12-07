@@ -1,20 +1,50 @@
 // Explicit maintenance command; never write from a public GET request.
 require('dotenv').config({ quiet: true })
-const { createClient } = require('@supabase/supabase-js')
-const { getLumaStoreSupabaseClient } = require('./supabase')
-const { fetchFastlane } = require('./luma-metadata')
-const { isDeepStrictEqual } = require('node:util')
+import { createClient } from '@supabase/supabase-js'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { getLumaStoreSupabaseClient } from './supabase'
+import { fetchFastlane } from './luma-metadata'
+import type { FastlaneMetadata, Platform } from './luma-metadata'
+import { isDeepStrictEqual } from 'node:util'
+
+type DatabaseRow = Record<string, any> & { id: string }
+type Patch = Record<string, unknown>
+type MetadataFetcher = (
+    repo: string,
+    version?: string | number
+) => Promise<FastlaneMetadata | null>
+interface SyncOptions {
+    apply?: boolean
+    fetchMetadata?: MetadataFetcher
+}
+interface SyncResult {
+    table: string
+    id: string
+    changed: boolean
+    locales: string[]
+    skipped?: string
+}
+interface MainDependencies {
+    reader?: SupabaseClient
+    writer?: SupabaseClient
+    fetchMetadata?: MetadataFetcher
+}
 
 const TABLES = new Set([
     'store_apps',
     'luma_submissions',
     'store_app_platforms',
 ])
-const defaultMetadata = (repo, version) =>
+const defaultMetadata: MetadataFetcher = (repo, version) =>
     fetchFastlane(repo, version, fetch, { fresh: true })
-const android = (row) => String(row.platform).toLowerCase() === 'android'
+const android = (row: Platform) =>
+    String(row.platform).toLowerCase() === 'android'
 
-async function read(client, table, id) {
+async function read(
+    client: SupabaseClient,
+    table: string,
+    id: string
+): Promise<DatabaseRow> {
     const { data, error } = await client
         .from(table)
         .select('*')
@@ -23,14 +53,19 @@ async function read(client, table, id) {
     if (error || !data) throw error || new Error(`Missing ${table} record`)
     return data
 }
-function changes(row, values) {
+function changes(row: Record<string, unknown>, values: Patch): Patch {
     return Object.fromEntries(
         Object.entries(values).filter(
             ([key, value]) => !isDeepStrictEqual(row[key], value)
         )
     )
 }
-function guard(query, row, fields) {
+function guard<
+    T extends {
+        is(column: string, value: null): T
+        eq(column: string, value: any): T
+    },
+>(query: T, row: DatabaseRow, fields: Iterable<string>): T {
     for (const field of fields) {
         if (!Object.hasOwn(row, field)) continue
         if (
@@ -45,7 +80,12 @@ function guard(query, row, fields) {
     }
     return query
 }
-async function write(client, table, row, patch) {
+async function write(
+    client: SupabaseClient,
+    table: string,
+    row: DatabaseRow,
+    patch: Patch
+): Promise<void> {
     // Best-effort snapshot check keeps JSON and large metadata out of filter URLs.
     // A concurrent edit after this read can still race the write unless it changes
     // a scalar revision guard; strong atomicity requires a database transaction/RPC.
@@ -79,8 +119,10 @@ async function write(client, table, row, patch) {
     if (error || !data)
         throw error || new Error(`${table} write denied or stale`)
 }
-function complete(metadata) {
-    const listingComplete = (entry) =>
+function complete(
+    metadata: FastlaneMetadata | null
+): asserts metadata is FastlaneMetadata {
+    const listingComplete = (entry: Partial<FastlaneMetadata>) =>
         entry &&
         [
             'title',
@@ -103,12 +145,12 @@ function complete(metadata) {
         )
 }
 
-async function syncRecord(
-    client,
-    table,
-    id,
-    { apply = true, fetchMetadata = defaultMetadata } = {}
-) {
+export async function syncRecord(
+    client: SupabaseClient,
+    table: string,
+    id: string,
+    { apply = true, fetchMetadata = defaultMetadata }: SyncOptions = {}
+): Promise<SyncResult> {
     if (!TABLES.has(table)) throw new Error('Unsupported metadata table')
     let row = await read(client, table, id)
     if (table === 'store_app_platforms') {
@@ -117,14 +159,14 @@ async function syncRecord(
             fetchMetadata,
         })
     }
-    const result = { table, id, changed: false, locales: [] }
+    const result: SyncResult = { table, id, changed: false, locales: [] }
     if (
         (table === 'luma_submissions' &&
             ['draft', 'archived'].includes(String(row.status).toLowerCase())) ||
         row.archived_at
     )
         return { ...result, skipped: 'inactive' }
-    let platforms
+    let platforms: (Platform & DatabaseRow)[]
     if (table === 'store_apps') {
         const { data, error } = await client
             .from('store_app_platforms')
@@ -147,7 +189,7 @@ async function syncRecord(
     )
     complete(metadata)
     result.locales = metadata.localized_metadata.map((entry) => entry.locale)
-    const values = {
+    const values: Patch = {
         name: metadata.title,
         short_description: metadata.shortDescription,
         description: metadata.fullDescription,
@@ -156,7 +198,7 @@ async function syncRecord(
         localized_metadata: metadata.localized_metadata,
         ...(metadata.icon ? { icon_url: metadata.icon } : {}),
     }
-    let listingPatch = {}
+    let listingPatch: Patch = {}
     if (table === 'store_apps') {
         if (row.developer_id) {
             const { data, error } = await client
@@ -203,9 +245,12 @@ async function syncRecord(
     return result
 }
 
-async function main(args = process.argv.slice(2), dependencies = {}) {
+export async function main(
+    args: string[] = process.argv.slice(2),
+    dependencies: MainDependencies = {}
+): Promise<void> {
     if (args.some((arg) => arg !== '--apply'))
-        throw new Error('Usage: node src/lib/sync-luma-metadata.js [--apply]')
+        throw new Error('Usage: node dist/lib/sync-luma-metadata.js [--apply]')
     const apply = args.includes('--apply')
     const key = process.env.LUMASTORE_SUPABASE_SERVICE_ROLE_KEY
     if (apply && !key)
@@ -215,9 +260,13 @@ async function main(args = process.argv.slice(2), dependencies = {}) {
     const reader = dependencies.reader || getLumaStoreSupabaseClient()
     const client = apply
         ? dependencies.writer ||
-          createClient(reader.supabaseUrl, key, {
-              auth: { persistSession: false, autoRefreshToken: false },
-          })
+          createClient(
+              (reader as unknown as { supabaseUrl: string }).supabaseUrl,
+              key,
+              {
+                  auth: { persistSession: false, autoRefreshToken: false },
+              }
+          )
         : reader
     let failures = 0
     for (let offset = 0; ; offset += 100) {
@@ -240,7 +289,9 @@ async function main(args = process.argv.slice(2), dependencies = {}) {
                 )
             } catch (error) {
                 failures++
-                console.error(`${id}: sync incomplete: ${error.message}`)
+                console.error(
+                    `${id}: sync incomplete: ${error instanceof Error ? error.message : String(error)}`
+                )
             }
         }
         if (data.length < 100) break
@@ -253,4 +304,3 @@ if (require.main === module)
         console.error(error.message)
         process.exitCode = 1
     })
-module.exports = { main, syncRecord }

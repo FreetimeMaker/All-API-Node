@@ -1,7 +1,53 @@
-const cache = new Map()
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+export interface LocaleMetadata {
+    locale: string
+    title: string
+    shortDescription: string
+    fullDescription: string
+    changelog: string
+    screenshots: string[]
+    icon?: string
+    featureGraphic?: string
+}
+export interface FastlaneMetadata extends LocaleMetadata {
+    localized_metadata: LocaleMetadata[]
+    commitSha: string
+    branch: string
+}
+export interface Platform {
+    platform?: string
+    repo_url?: string
+    repoUrl?: string
+    version_code?: string | number
+    versionCode?: string | number
+    listing_metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>
+    [key: string]: unknown
+}
+export interface App {
+    developer_id?: string
+    developer_name?: string
+    platforms?: Platform[]
+    repo_url?: string
+    source_code_url?: string
+    version_code?: string | number
+    icon_url?: string
+    [key: string]: unknown
+}
+interface DirectoryEntry {
+    type: string
+    name: string
+}
+interface CacheEntry {
+    pending: boolean
+    expires: number
+    promise?: Promise<FastlaneMetadata | null>
+}
+const cache = new Map<string, CacheEntry>()
 const LOCALES = ['en-US', 'en-GB', 'de-DE', 'en', 'de']
 
-function repository(value) {
+function repository(value: string) {
     const url = new URL(value)
     const match = url.pathname.match(/^\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/)
     if (
@@ -20,7 +66,12 @@ function repository(value) {
     return `${match[1]}/${match[2]}`
 }
 
-async function request(url, fetcher, json = true, optional = false) {
+async function request<T = unknown>(
+    url: string,
+    fetcher: typeof fetch,
+    json = true,
+    optional = false
+): Promise<T | null> {
     const parsed = new URL(url)
     if (
         parsed.protocol !== 'https:' ||
@@ -32,7 +83,7 @@ async function request(url, fetcher, json = true, optional = false) {
         parsed.password
     )
         throw new Error('Untrusted GitHub metadata URL')
-    const headers = {
+    const headers: Record<string, string> = {
         Accept: json ? 'application/vnd.github+json' : 'text/plain',
     }
     const token = process.env.GITHUB_TOKEN
@@ -40,7 +91,7 @@ async function request(url, fetcher, json = true, optional = false) {
         headers.Authorization = `Bearer ${token}`
     const signal = AbortSignal.timeout(10000)
     // Bound body consumption too, including fetch implementations that ignore abort.
-    let timer
+    let timer: ReturnType<typeof setTimeout>
     try {
         return await Promise.race([
             (async () => {
@@ -54,9 +105,11 @@ async function request(url, fetcher, json = true, optional = false) {
                     throw new Error(
                         `GitHub HTTP ${response.status}: ${parsed.pathname}`
                     )
-                return json ? await response.json() : await response.text()
+                return (
+                    json ? await response.json() : await response.text()
+                ) as T
             })(),
-            new Promise((_, reject) => {
+            new Promise<never>((_, reject) => {
                 timer = setTimeout(
                     () => reject(new Error('GitHub metadata timeout (10s)')),
                     10000
@@ -68,20 +121,27 @@ async function request(url, fetcher, json = true, optional = false) {
     }
 }
 
-async function load(repo, versionCode, fetcher) {
+async function load(
+    repo: string,
+    versionCode: string | number | null | undefined,
+    fetcher: typeof fetch
+): Promise<FastlaneMetadata> {
     const api = `https://api.github.com/repos/${repo}`
-    const info = await request(api, fetcher)
+    const info = await request<{ default_branch: string }>(api, fetcher)
     if (!info.default_branch)
         throw new Error('Repository has no default branch')
-    const commit = await request(
+    const commit = await request<{ sha: string }>(
         `${api}/commits/${encodeURIComponent(info.default_branch)}`,
         fetcher
     )
     if (!/^[a-f0-9]{40}$/i.test(commit.sha))
         throw new Error('Invalid commit SHA')
     const sha = commit.sha
-    const contents = async (path, optional = false) => {
-        const result = await request(
+    const contents = async (
+        path: string,
+        optional = false
+    ): Promise<DirectoryEntry[]> => {
+        const result = await request<DirectoryEntry[]>(
             `${api}/contents/${path}?ref=${sha}`,
             fetcher,
             true,
@@ -101,23 +161,23 @@ async function load(repo, versionCode, fetcher) {
         )
         .map((entry) => entry.name)
     locales.sort((a, b) => {
-        const rank = (value) =>
+        const rank = (value: string) =>
             LOCALES.includes(value) ? LOCALES.indexOf(value) : LOCALES.length
         return rank(a) - rank(b) || a.localeCompare(b)
     })
-    const raw = (path) =>
+    const raw = (path: string) =>
         `https://raw.githubusercontent.com/${repo}/${sha}/${path.split('/').map(encodeURIComponent).join('/')}`
-    const translations = new Array(locales.length)
-    const loadLocale = async (locale) => {
+    const translations = new Array<LocaleMetadata>(locales.length)
+    const loadLocale = async (locale: string): Promise<LocaleMetadata> => {
         const path = `${root}/${encodeURIComponent(locale)}`
         const files = await contents(path)
-        const text = async (name) => {
+        const text = async (name: string): Promise<string> => {
             const file = files.find(
                 (entry) => entry.type === 'file' && entry.name === name
             )
             return file
                 ? (
-                      await request(
+                      await request<string>(
                           raw(`${root}/${locale}/${name}`),
                           fetcher,
                           false,
@@ -156,7 +216,7 @@ async function load(repo, versionCode, fetcher) {
             if (file)
                 changelog =
                     (
-                        await request(
+                        await request<string>(
                             raw(`${root}/${locale}/changelogs/${file.name}`),
                             fetcher,
                             false,
@@ -165,7 +225,7 @@ async function load(repo, versionCode, fetcher) {
                     )?.trim() || ''
             if (changelog) break
         }
-        const imageFiles = (entries) =>
+        const imageFiles = (entries: DirectoryEntry[]) =>
             entries.filter(
                 (entry) =>
                     entry.type === 'file' &&
@@ -179,7 +239,7 @@ async function load(repo, versionCode, fetcher) {
                 raw(`${root}/${locale}/images/phoneScreenshots/${file.name}`)
             )
 
-        const image = (stem) => {
+        const image = (stem: string) => {
             const file = imageFiles(images).find(
                 (entry) => entry.name.replace(/\.[^.]+$/, '') === stem
             )
@@ -225,7 +285,7 @@ async function load(repo, versionCode, fetcher) {
         const localized = { ...primary, locale: entry.locale }
         for (const [field, value] of Object.entries(entry)) {
             if (Array.isArray(value) ? value.length : value)
-                localized[field] = value
+                Object.assign(localized, { [field]: value })
         }
         return localized
     })
@@ -237,12 +297,12 @@ async function load(repo, versionCode, fetcher) {
     }
 }
 
-async function fetchFastlane(
-    repoUrl,
-    versionCode,
-    fetcher = fetch,
-    options = { fresh: false }
-) {
+export async function fetchFastlane(
+    repoUrl: string,
+    versionCode?: string | number | null,
+    fetcher: typeof fetch = fetch,
+    options: { fresh?: boolean } = { fresh: false }
+): Promise<FastlaneMetadata | null> {
     let repo
     try {
         repo = repository(repoUrl)
@@ -260,7 +320,7 @@ async function fetchFastlane(
         (existing.pending || existing.expires > Date.now())
     )
         return existing.promise
-    const entry = { pending: true, expires: 0 }
+    const entry: CacheEntry = { pending: true, expires: 0 }
     entry.promise = load(repo, versionCode, fetcher)
         .then((result) => {
             entry.expires = Date.now() + 300000
@@ -282,9 +342,12 @@ async function fetchFastlane(
     return entry.promise
 }
 
-async function enrichApps(client, apps) {
+export async function enrichApps(
+    client: SupabaseClient | null | undefined,
+    apps: App[] | null | undefined
+): Promise<App[]> {
     const rows = Array.isArray(apps) ? apps : []
-    const names = new Map()
+    const names = new Map<string, string>()
     const ids = [
         ...new Set(rows.map((app) => app.developer_id).filter(Boolean)),
     ]
@@ -304,7 +367,9 @@ async function enrichApps(client, apps) {
                 }
             }
         } catch (error) {
-            console.warn(`Luma profile metadata: ${error.message}`)
+            console.warn(
+                `Luma profile metadata: ${error instanceof Error ? error.message : String(error)}`
+            )
         }
     }
     return Promise.all(
@@ -350,5 +415,3 @@ async function enrichApps(client, apps) {
         })
     )
 }
-
-module.exports = { enrichApps, fetchFastlane }

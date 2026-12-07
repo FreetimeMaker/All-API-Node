@@ -1,31 +1,44 @@
-const { createHash, timingSafeEqual } = require('node:crypto')
-const { createClient } = require('@supabase/supabase-js')
-const { getLumaStoreSupabaseClient } = require('./supabase')
-const { syncRecord } = require('./sync-luma-metadata')
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createClient } from '@supabase/supabase-js'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import type { Request, Response } from 'express'
+import { getLumaStoreSupabaseClient } from './supabase'
+import { syncRecord } from './sync-luma-metadata'
+
+interface WebhookOptions {
+    getClient?: () => SupabaseClient
+    synchronize?: typeof syncRecord
+    getSecret?: () => string | undefined
+}
 
 function serviceClient() {
     const key = process.env.LUMASTORE_SUPABASE_SERVICE_ROLE_KEY
     if (!key)
         throw new Error('LUMASTORE_SUPABASE_SERVICE_ROLE_KEY is not configured')
     const reader = getLumaStoreSupabaseClient()
-    return createClient(reader.supabaseUrl, key, {
-        auth: { persistSession: false, autoRefreshToken: false },
-    })
+    return createClient(
+        (reader as unknown as { supabaseUrl: string }).supabaseUrl,
+        key,
+        {
+            auth: { persistSession: false, autoRefreshToken: false },
+        }
+    )
 }
 
-function createMetadataWebhook({
+export function createMetadataWebhook({
     getClient = serviceClient,
     synchronize = syncRecord,
     getSecret = () => process.env.LUMASTORE_METADATA_WEBHOOK_SECRET,
-} = {}) {
-    return async (req, res) => {
+}: WebhookOptions = {}) {
+    return async (req: Request, res: Response) => {
         res.set('Cache-Control', 'no-store')
         const secret = getSecret()
         if (!secret)
             return res
                 .status(503)
                 .json({ error: 'Metadata webhook is not configured' })
-        const digest = (value) => createHash('sha256').update(value).digest()
+        const digest = (value: string) =>
+            createHash('sha256').update(value).digest()
         if (
             !timingSafeEqual(
                 digest(req.get('authorization') || ''),
@@ -56,7 +69,7 @@ function createMetadataWebhook({
             return res.json({ ok: true, ...result })
         } catch (error) {
             console.error(
-                `Luma metadata webhook ${table}/${record.id}: ${error.message}`
+                `Luma metadata webhook ${table}/${record.id}: ${error instanceof Error ? error.message : String(error)}`
             )
             // Await the entire sync: serverless runtimes may stop work after a response.
             return res.status(503).json({
@@ -65,5 +78,3 @@ function createMetadataWebhook({
         }
     }
 }
-
-module.exports = { createMetadataWebhook }

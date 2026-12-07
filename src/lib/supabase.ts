@@ -1,4 +1,5 @@
-const { createClient } = require('@supabase/supabase-js')
+import { createClient } from '@supabase/supabase-js'
+import type { Request } from 'express'
 
 const supabaseUrl =
     process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -26,7 +27,11 @@ if (!supabaseAnonKey) {
     )
 }
 
-function createSupabaseClient(url, key, token) {
+function createSupabaseClient(
+    url: string | undefined,
+    key: string | null | undefined,
+    token?: string
+) {
     if (!url || !key) {
         return null
     }
@@ -42,7 +47,10 @@ function createSupabaseClient(url, key, token) {
     })
 }
 
-function getSupabaseClient({ useServiceRole = false, token } = {}) {
+export function getSupabaseClient({
+    useServiceRole = false,
+    token,
+}: { useServiceRole?: boolean; token?: string } = {}) {
     const url = supabaseUrl
     const key = useServiceRole
         ? supabaseServiceRoleKey || supabaseAnonKey
@@ -51,7 +59,7 @@ function getSupabaseClient({ useServiceRole = false, token } = {}) {
     return createSupabaseClient(url, key, token)
 }
 
-function getLumaStoreSupabaseClient(accessToken = null) {
+export function getLumaStoreSupabaseClient(accessToken: string | null = null) {
     return createClient(lumaStoreSupabaseUrl, lumaStoreSupabasePublishableKey, {
         auth: { persistSession: false, autoRefreshToken: false },
         global: accessToken
@@ -60,7 +68,9 @@ function getLumaStoreSupabaseClient(accessToken = null) {
     })
 }
 
-async function getLumaStoreAuthenticatedUser(req) {
+export async function getLumaStoreAuthenticatedUser(
+    req: Pick<Request, 'headers'>
+) {
     const authHeader = req.headers.authorization || ''
     const token = authHeader.startsWith('Bearer ')
         ? authHeader.slice(7).trim()
@@ -78,7 +88,10 @@ async function getLumaStoreAuthenticatedUser(req) {
     return { user: data.user, token }
 }
 
-async function getAuthenticatedUser(req, { requireConfig = true } = {}) {
+export async function getAuthenticatedUser(
+    req: Pick<Request, 'headers'>,
+    { requireConfig = true }: { requireConfig?: boolean } = {}
+) {
     const authHeader = req.headers.authorization || ''
     const token = authHeader.startsWith('Bearer ')
         ? authHeader.slice(7).trim()
@@ -102,11 +115,4 @@ async function getAuthenticatedUser(req, { requireConfig = true } = {}) {
     }
 
     return data.user
-}
-
-module.exports = {
-    getSupabaseClient,
-    getLumaStoreSupabaseClient,
-    getLumaStoreAuthenticatedUser,
-    getAuthenticatedUser,
 }

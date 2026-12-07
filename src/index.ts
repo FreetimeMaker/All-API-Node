@@ -1,8 +1,9 @@
 require('dotenv').config({ quiet: true })
-const express = require('express')
-const cors = require('cors')
-const helmet = require('helmet')
-const path = require('node:path')
+import express = require('express')
+import cors = require('cors')
+import helmet from 'helmet'
+import path from 'node:path'
+import type { ErrorRequestHandler } from 'express'
 const { version } = require('../package.json')
 
 const app = express()
@@ -75,7 +76,7 @@ api.use('/v1', require('./v1'))
 api.use('/v2', require('./v2'))
 app.use('/api', api)
 app.use(api)
-app.use((error, _req, res, next) => {
+const handleError: ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent) return next(error)
     if (error.type === 'entity.parse.failed')
         return res.status(400).json({ error: 'Invalid request' })
@@ -83,7 +84,8 @@ app.use((error, _req, res, next) => {
         return res.status(413).json({ error: 'Request body too large' })
     console.error('Unhandled API error:', error.name)
     res.status(500).json({ error: 'Request failed' })
-})
+}
+app.use(handleError)
 
 if (require.main === module) {
     const port = Number(process.env.PORT || 3000)
@@ -94,4 +96,4 @@ if (require.main === module) {
     )
 }
 
-module.exports = app
+export = app

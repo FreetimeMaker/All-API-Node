@@ -1,18 +1,37 @@
-const express = require('express')
+import express = require('express')
+import type { Request, Response, NextFunction } from 'express'
 const router = express.Router()
 const callbackPath = '/api/v1/auth/callback'
 
-const isObject = (value) =>
+type AuthUser = Record<string, unknown> & {
+    id: string
+    email?: string
+    identities?: unknown[]
+}
+type AuthConfig = ReturnType<typeof configuration>
+type SendAsUser = (
+    method: string,
+    path: string,
+    query?: Record<string, string>
+) => Promise<any>
+type AuthHandler<Params = Record<string, string>> = (
+    req: Request<Params>,
+    res: Response,
+    user: AuthUser,
+    send: SendAsUser
+) => unknown | Promise<unknown>
+const isObject = (value: unknown): value is Record<string, unknown> =>
     value !== null && typeof value === 'object' && !Array.isArray(value)
-const text = (object, key) =>
-    Object.hasOwn(object, key) && typeof object[key] === 'string'
+const text = (object: object, key: string): string =>
+    Object.hasOwn(object, key) &&
+    typeof (object as Record<string, unknown>)[key] === 'string'
         ? object[key]
         : ''
-const error = (res, status, name, message) =>
+const error = (res: Response, status: number, name: string, message: string) =>
     res.status(status).json({ error: name, message })
-const validationError = (res, message) =>
+const validationError = (res: Response, message: string) =>
     error(res, 400, 'Validation error', message)
-const configurationError = (res) =>
+const configurationError = (res: Response) =>
     error(
         res,
         500,
@@ -20,7 +39,7 @@ const configurationError = (res) =>
         'Supabase credentials are not configured'
     )
 
-function parseUrl(value, base) {
+function parseUrl(value: string, base?: string): URL | null {
     if (/[\\\p{Cc}]/u.test(value)) return null
     try {
         const url = new URL(value, base)
@@ -30,7 +49,7 @@ function parseUrl(value, base) {
     }
 }
 
-function isHttp(url) {
+function isHttp(url: URL | null): url is URL {
     return url?.protocol === 'https:' || url?.protocol === 'http:'
 }
 
@@ -63,7 +82,7 @@ function configuration() {
     }
 }
 
-function requestOrigin(req) {
+function requestOrigin(req: Request) {
     // Ignore forwarded host headers; Express controls whether the proxy scheme is trusted.
     const host = req.get('host') || ''
     if (!host || /[\s/@?#%]/.test(host)) return undefined
@@ -71,7 +90,7 @@ function requestOrigin(req) {
     return isHttp(url) ? url.origin : undefined
 }
 
-function allowedOrigins(req) {
+function allowedOrigins(req: Request) {
     const extra = (process.env.SUPABASE_ALLOWED_REDIRECT_ORIGINS ?? '').split(
         ','
     )
@@ -82,7 +101,11 @@ function allowedOrigins(req) {
     return [...new Set([requestOrigin(req), ...configured].filter(Boolean))]
 }
 
-function safeRedirect(value, req, origins = allowedOrigins(req)) {
+function safeRedirect(
+    value: string,
+    req: Request,
+    origins = allowedOrigins(req)
+) {
     const url = parseUrl(value, requestOrigin(req))
     return url &&
         (url.protocol === 'geoweather:' ||
@@ -91,7 +114,11 @@ function safeRedirect(value, req, origins = allowedOrigins(req)) {
         : null
 }
 
-function supabaseUrl(config, path, query) {
+function supabaseUrl(
+    config: AuthConfig,
+    path: string,
+    query?: Record<string, string>
+) {
     const url = new URL(`${config.base}/auth/v1${path}`)
     for (const [key, value] of Object.entries(query ?? {}))
         url.searchParams.set(key, value)
@@ -99,13 +126,20 @@ function supabaseUrl(config, path, query) {
 }
 
 class AuthError extends Error {
-    constructor(status) {
+    status: number
+    constructor(status: number) {
         super('Supabase Auth request failed')
         this.status = status
     }
 }
 
-async function send(config, token, method, path, query) {
+async function send(
+    config: AuthConfig,
+    token: string,
+    method: string,
+    path: string,
+    query?: Record<string, string>
+) {
     if (!config.configured) throw new AuthError(503)
     try {
         const response = await fetch(supabaseUrl(config, path, query), {
@@ -129,14 +163,17 @@ async function send(config, token, method, path, query) {
     }
 }
 
-function protectedRoute(operation, handler) {
-    return async (req, res) => {
+function protectedRoute<Params = Record<string, string>>(
+    operation: string,
+    handler: AuthHandler<Params>
+) {
+    return async (req: Request<Params>, res: Response) => {
         const config = configuration()
         const authorization = req.get('authorization') || ''
         const token = /^Bearer /i.test(authorization)
             ? authorization.slice(7).trim()
             : ''
-        const sendAsUser = (method, path, query) =>
+        const sendAsUser: SendAsUser = (method, path, query) =>
             send(config, token, method, path, query)
         let user
         try {
@@ -158,7 +195,7 @@ function protectedRoute(operation, handler) {
             )
         }
         try {
-            return await handler(req, res, user, sendAsUser)
+            return await handler(req, res, user as AuthUser, sendAsUser)
         } catch (err) {
             const status =
                 err instanceof AuthError && err.status < 500 ? err.status : 502
@@ -172,26 +209,33 @@ function protectedRoute(operation, handler) {
     }
 }
 
-const identities = (user) =>
+const identities = (user: AuthUser): unknown[] =>
     Array.isArray(user.identities) ? user.identities : []
 
-router.use((req, res, next) => {
+router.use((req: Request, res: Response, next: NextFunction) => {
     res.set('Cache-Control', 'no-store')
     next()
 })
 router.use(express.json())
-router.use((err, req, res, next) => {
-    if (err.type === 'entity.parse.failed')
-        return validationError(res, 'Invalid JSON body')
-    return next(err)
-})
+router.use(
+    (
+        err: { type?: string },
+        req: Request,
+        res: Response,
+        next: NextFunction
+    ) => {
+        if (err.type === 'entity.parse.failed')
+            return validationError(res, 'Invalid JSON body')
+        return next(err)
+    }
+)
 
-router.get('/config', (req, res) => {
+router.get('/config', (req: Request, res: Response) => {
     const { configured, hasUrl, hasAnonKey } = configuration()
     return res.json({ configured, hasUrl, hasAnonKey })
 })
 
-function login(req, res) {
+function login(req: Request<{ provider?: string }>, res: Response) {
     const body = req.method === 'POST' ? (req.body ?? {}) : {}
     if (!isObject(body)) return validationError(res, 'Invalid JSON body')
     const provider = (
@@ -302,7 +346,10 @@ router.post(
                     res,
                     'A Supabase OAuth provider is required'
                 )
-            const query = { provider, skip_http_redirect: 'true' }
+            const query: Record<string, string> = {
+                provider,
+                skip_http_redirect: 'true',
+            }
             if (Object.hasOwn(body, 'redirectTo')) {
                 const target =
                     typeof body.redirectTo === 'string' &&
@@ -339,7 +386,7 @@ router.post(
 
 router.delete(
     '/link-account/:accountId',
-    protectedRoute(
+    protectedRoute<{ accountId: string }>(
         'Identity unlink failed',
         async (req, res, user, sendAsUser) => {
             const { accountId } = req.params
@@ -376,7 +423,7 @@ router.delete(
     )
 )
 
-router.post('/callback', async (req, res) => {
+router.post('/callback', async (req: Request, res: Response) => {
     const body = req.body ?? {}
     if (!isObject(body)) return validationError(res, 'Invalid JSON body')
     const code = text(body, 'error')
@@ -403,7 +450,11 @@ router.post('/callback', async (req, res) => {
     }
     if (!isObject(user))
         return error(res, 401, 'Invalid token', 'Unable to validate token')
-    const session = { user, access_token: token }
+    const session: {
+        user: Record<string, unknown>
+        access_token: string
+        refresh_token?: unknown
+    } = { user, access_token: token }
     if (Object.hasOwn(body, 'refresh_token'))
         session.refresh_token = body.refresh_token
     return res.json(session)
@@ -454,7 +505,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:
 })();
 </script></body></html>`
 
-router.get('/callback', (req, res) => {
+router.get('/callback', (req: Request, res: Response) => {
     res.set({
         'Content-Security-Policy':
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
@@ -466,4 +517,4 @@ router.get('/callback', (req, res) => {
         .send(callbackHtml.replace('__ALLOWED_ORIGINS__', () => origins))
 })
 
-module.exports = router
+export = router

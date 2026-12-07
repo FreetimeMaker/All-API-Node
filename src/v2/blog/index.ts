@@ -1,5 +1,16 @@
-const express = require('express')
-const axios = require('axios')
+import express = require('express')
+import type { Request, Response, NextFunction } from 'express'
+import axios from 'axios'
+interface BlogPost {
+    slug: string
+    title: string
+    releaseTimestamp: number
+    categories: string[]
+}
+interface GithubFile {
+    type: string
+    name: string
+}
 
 const router = express.Router()
 
@@ -13,7 +24,7 @@ const githubHeaders = {
     'User-Agent': 'All-API-Node',
 }
 
-function parsePost(slug, markdown) {
+function parsePost(slug: string, markdown: string): BlogPost {
     const title =
         (markdown.match(/^# (.+)$/m) || [])[1] ||
         slug.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase())
@@ -51,7 +62,7 @@ function parsePost(slug, markdown) {
 }
 
 async function listMarkdownFiles() {
-    const { data } = await axios.get(GITHUB_API, {
+    const { data } = await axios.get<GithubFile[]>(GITHUB_API, {
         headers: githubHeaders,
         timeout: 10000,
     })
@@ -60,10 +71,10 @@ async function listMarkdownFiles() {
     )
 }
 
-async function loadMarkdown(slug) {
+async function loadMarkdown(slug: string): Promise<string | null> {
     if (!/^[a-zA-Z0-9._-]+$/.test(slug)) return null
     try {
-        const { data } = await axios.get(
+        const { data } = await axios.get<string>(
             `${RAW_BASE}/${encodeURIComponent(slug)}.md`,
             {
                 responseType: 'text',
@@ -77,7 +88,7 @@ async function loadMarkdown(slug) {
     }
 }
 
-router.get('/posts', async (req, res) => {
+router.get('/posts', async (req: Request, res: Response) => {
     try {
         const files = await listMarkdownFiles()
         const posts = await Promise.all(
@@ -115,21 +126,24 @@ router.get('/posts', async (req, res) => {
     }
 })
 
-router.get('/posts/:slug', async (req, res) => {
-    try {
-        const markdown = await loadMarkdown(req.params.slug)
-        if (markdown == null)
-            return res.status(404).json({ error: 'Post not found' })
+router.get(
+    '/posts/:slug',
+    async (req: Request<{ slug: string }>, res: Response) => {
+        try {
+            const markdown = await loadMarkdown(req.params.slug)
+            if (markdown == null)
+                return res.status(404).json({ error: 'Post not found' })
 
-        res.set('Cache-Control', 'public, max-age=60, s-maxage=300')
-        res.json({ ...parsePost(req.params.slug, markdown), markdown })
-    } catch (error) {
-        console.error('[blog/posts/:slug]', error.message)
-        res.status(502).json({ error: 'Could not load blog post' })
+            res.set('Cache-Control', 'public, max-age=60, s-maxage=300')
+            res.json({ ...parsePost(req.params.slug, markdown), markdown })
+        } catch (error) {
+            console.error('[blog/posts/:slug]', error.message)
+            res.status(502).json({ error: 'Could not load blog post' })
+        }
     }
-})
+)
 
-router.get('/categories', async (req, res) => {
+router.get('/categories', async (req: Request, res: Response) => {
     try {
         const files = await listMarkdownFiles()
         const posts = await Promise.all(
@@ -153,4 +167,4 @@ router.get('/categories', async (req, res) => {
     }
 })
 
-module.exports = router
+export = router

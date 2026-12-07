@@ -1,6 +1,8 @@
-const router = require('express').Router()
+import express = require('express')
+import type { Request, Response } from 'express'
+const router = express.Router()
 
-router.get('/', (req, res) => {
+router.get('/', (req: Request, res: Response) => {
     const result = {
         status: 'ok',
         service: 'All API',
@@ -12,4 +14,4 @@ router.get('/', (req, res) => {
     res.status(200).json(result)
 })
 
-module.exports = router
+export = router
