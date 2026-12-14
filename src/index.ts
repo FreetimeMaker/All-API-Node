@@ -58,11 +58,6 @@ api.get('/', (req, res) => {
                     setMyRating: 'PUT /v2/lumastore/apps/:id/rating/me',
                     deleteMyRating: 'DELETE /v2/lumastore/apps/:id/rating/me',
                 },
-                'MD-Blog endpoints': {
-                    posts: '/blog/posts',
-                    postDetails: '/blog/posts/:slug',
-                    categories: '/blog/categories',
-                },
             },
         },
     })

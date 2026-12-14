@@ -22,6 +22,25 @@ test('compiled Express entry preserves health aliases, discovery and static asse
             'Welcome to the All API!'
         )
 
+        for (const path of ['/', '/api', '/v2', '/api/v2']) {
+            const response = await fetch(`${base}${path}`)
+            assert.equal(response.status, 200)
+            assert.doesNotMatch(
+                JSON.stringify(await response.json()),
+                /md-blog|\/blog/i
+            )
+        }
+        for (const prefix of ['/v2/blog', '/api/v2/blog']) {
+            for (const path of ['/posts', '/posts/example', '/categories']) {
+                const response = await fetch(`${base}${prefix}${path}`)
+                assert.equal(response.status, 404)
+                assert.equal(
+                    response.headers.get('vercel-cdn-cache-control'),
+                    null
+                )
+            }
+        }
+
         const image = await fetch(`${base}/assets/first.png`)
         assert.equal(image.status, 200)
         assert.equal(image.headers.get('content-type'), 'image/png')

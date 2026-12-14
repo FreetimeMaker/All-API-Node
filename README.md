@@ -14,7 +14,6 @@ The central backend for Freetime Maker services, built with TypeScript, Express.
 | **Wallora** | Wallpaper catalog, purchases, and platform-aware pricing |
 | **Auth** | Supabase OAuth login/logout for the dashboard |
 | **Luma Store** | App and game catalog, ratings, favorites, and Fastlane metadata |
-| **MD-Blog** | Blog posts and categories |
 
 ## Local development
 
@@ -100,7 +99,7 @@ and camelCase JSON field names are retained. Static images still use `/assets/`.
 | Discovery/health | `/`, `/v1`, `/v2`, `/v1/health`, `/v2/health` |
 | Auth (both versions) | `/v1/auth/*`, `/v2/auth/*`: config, login (GET/POST/provider), logout, me, callback (GET/POST), linked-accounts, link-account, unlink |
 | Wallora (both versions) | `/v1/wallora/wallpapers`, `/v2/wallora/wallpapers`: list/create, details, purchase |
-| Blog | `/v2/blog/posts`, `/v2/blog/posts/{slug}`, `/v2/blog/categories` |
+
 | Luma apps | `/v2/lumastore/apps`, `/v2/lumastore/apps/{id}`, `/v2/lumastore/developers/{id}` |
 | Luma ratings/reviews | `/v2/lumastore/apps/{id}/ratings`, `/reviews`, `/rating/me` (GET/PUT/DELETE), `/v2/lumastore/ratings/me` |
 | Luma favorites | `/v2/lumastore/favorites/me`, `/v2/lumastore/apps/{id}/favorite/me` (GET/PUT/DELETE) |
@@ -219,8 +218,8 @@ catalog endpoints.
 
 ## Public API cache
 
-Successful public JSON reads for Luma apps, games, developers, ratings, reviews,
-and the blog are cacheable for 15 seconds in the browser and 60 seconds on
+Successful public JSON reads for Luma apps, games, developers, ratings, and
+reviews are cacheable for 15 seconds in the browser and 60 seconds on
 Vercel's CDN. CDN hits avoid invoking the Express function. Requests with an
 Authorization header, responses with session cookies, errors, personal routes,
 and writes are not opted in. Public reads do not vary by session cookie.

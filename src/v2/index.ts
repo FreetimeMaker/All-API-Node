@@ -5,7 +5,6 @@ const health = require('./health/health')
 const supabaseRoutes = require('./auth/supabase')
 const walloraWallpapers = require('./wallora/wallpapers')
 const lumaStore = require('./lumastore/store')
-const blogRoutes = require('./blog')
 
 // Vercel (Rolldown) liefert gebündelte Module in wechselnden Formen.
 type RouterModule =
@@ -47,7 +46,6 @@ router.use('/health', asRouter(health))
 router.use('/auth', asRouter(supabaseRoutes))
 router.use('/wallora/wallpapers', asRouter(walloraWallpapers))
 router.use('/lumastore', asRouter(lumaStore))
-router.use('/blog', asRouter(blogRoutes))
 
 router.get('/', (req: Request, res: Response) => {
     res.json({
@@ -73,11 +71,6 @@ router.get('/', (req: Request, res: Response) => {
                 deleteMyRating: 'DELETE /lumastore/apps/:id/rating/me',
                 resolveSource:
                     '/lumastore/sources/resolve?url=<repository-or-direct-url>&platform=Android',
-            },
-            'MD-Blog endpoints': {
-                posts: '/blog/posts',
-                postDetails: '/blog/posts/:slug',
-                categories: '/blog/categories',
             },
         },
     })
