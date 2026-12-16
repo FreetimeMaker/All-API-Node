@@ -27,7 +27,7 @@ test('compiled Express entry preserves health aliases, discovery and static asse
             assert.equal(response.status, 200)
             assert.doesNotMatch(
                 JSON.stringify(await response.json()),
-                /md-blog|\/blog/i
+                /md-blog|\/blog|\/lumastore\/games/i
             )
         }
         for (const prefix of ['/v2/blog', '/api/v2/blog']) {
@@ -39,6 +39,22 @@ test('compiled Express entry preserves health aliases, discovery and static asse
                     null
                 )
             }
+        }
+
+        for (const prefix of [
+            '/v2/lumastore/games',
+            '/api/v2/lumastore/games',
+        ]) {
+            for (const path of ['', '/example']) {
+                const response = await fetch(`${base}${prefix}${path}`)
+                assert.equal(response.status, 404)
+                assert.equal(
+                    response.headers.get('vercel-cdn-cache-control'),
+                    null
+                )
+            }
+            const response = await fetch(`${base}${prefix}`, { method: 'POST' })
+            assert.equal(response.status, 404)
         }
 
         const image = await fetch(`${base}/assets/first.png`)

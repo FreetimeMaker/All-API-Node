@@ -20,7 +20,6 @@ app.use('/assets', express.static(path.join(__dirname, 'assets')))
 
 const api = express.Router()
 api.use(require('./lib/public-cache').publicCache)
-api.use('/v2/lumastore/games', require('./v2/lumastore/games'))
 api.use('/v2/lumastore/metadata/webhook', express.json({ limit: '5mb' }))
 api.use(express.json({ limit: '100kb' }))
 
@@ -50,7 +49,6 @@ api.get('/', (req, res) => {
                 },
                 'Luma Store endpoints': {
                     apps: '/v2/lumastore/apps',
-                    games: '/v2/lumastore/games',
                     metadataWebhook: '/v2/lumastore/metadata/webhook',
                     appDetails: '/v2/lumastore/apps/:id',
                     ratings: '/v2/lumastore/apps/:id/ratings',

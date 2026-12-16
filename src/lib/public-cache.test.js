@@ -8,21 +8,21 @@ test('only successful public JSON reads are advertised to the Vercel CDN', async
     const app = express()
     const api = express.Router()
     api.use(publicCache)
-    api.get('/v2/lumastore/games', (req, res) => {
+    api.get('/v2/lumastore/apps', (req, res) => {
         if (req.query.fail) res.status(404)
         if (req.query.private) res.set('Cache-Control', 'private')
         if (req.query.cookie) res.cookie('session', 'test')
         res.json({ platform: req.query.platform ?? null })
     })
     api.get('/v2/lumastore/apps/:id/rating/me', (_req, res) => res.json({}))
-    api.post('/v2/lumastore/games', (_req, res) => res.status(201).json({}))
+    api.post('/v2/lumastore/apps', (_req, res) => res.status(201).json({}))
     app.use('/api', api)
     app.use(api)
     const server = app.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const get = (path, options) =>
         fetch(`http://127.0.0.1:${server.address().port}${path}`, options)
-    const route = '/v2/lumastore/games'
+    const route = '/v2/lumastore/apps'
     try {
         for (const prefix of ['', '/api']) {
             const response = await get(prefix + route + '?platform=mobile')

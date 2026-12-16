@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express'
 
 const publicRoute =
-    /^\/v2\/lumastore\/(?:games(?:\/[^/]+)?|apps(?:\/[^/]+(?:\/(?:ratings|reviews))?)?|developers\/[^/]+)\/?$/i
+    /^\/v2\/lumastore\/(?:apps(?:\/[^/]+(?:\/(?:ratings|reviews))?)?|developers\/[^/]+)\/?$/i
 
 export function publicCache(req: Request, res: Response, next: NextFunction) {
     // These routes return the same public data regardless of cookies or session.

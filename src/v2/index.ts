@@ -62,7 +62,6 @@ router.get('/', (req: Request, res: Response) => {
             },
             'Luma Store endpoints': {
                 apps: '/lumastore/apps',
-                games: '/lumastore/games',
                 metadataWebhook: '/lumastore/metadata/webhook',
                 appDetails: '/lumastore/apps/:id',
                 ratings: '/lumastore/apps/:id/ratings',

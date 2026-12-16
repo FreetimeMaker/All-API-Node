@@ -13,7 +13,7 @@ The central backend for Freetime Maker services, built with TypeScript, Express.
 | **GeoWeather** | OAuth callback and deep-link support |
 | **Wallora** | Wallpaper catalog, purchases, and platform-aware pricing |
 | **Auth** | Supabase OAuth login/logout for the dashboard |
-| **Luma Store** | App and game catalog, ratings, favorites, and Fastlane metadata |
+| **Luma Store** | App catalog, ratings, favorites, and Fastlane metadata |
 
 ## Local development
 
@@ -71,22 +71,14 @@ routes, `src/v2` contains the current routes, `src/lib` contains shared services
 | Variable | Purpose |
 | --- | --- |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Generic project used by Auth and Wallora |
-| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Legacy generic-project aliases |
-| `SUPABASE_SERVICE_ROLE_KEY` | Optional generic-project server key; never substituted for a Luma key |
 | `LUMASTORE_SUPABASE_URL`, `LUMASTORE_SUPABASE_PUBLISHABLE_KEY` | Separate Luma Store project; existing public defaults are retained |
-| `LUMASTORE_SUPABASE_SERVICE_ROLE_KEY` | Required for metadata writes / repair and game publishing |
-| `LUMASTORE_METADATA_WEBHOOK_SECRET` | Separate long random secret authenticating database webhooks |
+| `LUMASTORE_SUPABASE_SERVICE_ROLE_KEY` | Required for metadata writes / repair |
+|
 | `GITHUB_TOKEN` | Recommended read-only token for all-language Fastlane imports |
-| `SUPABASE_DEFAULT_REDIRECT` | Optional OAuth redirect base |
-| `SUPABASE_ALLOWED_REDIRECT_ORIGINS` | Comma-separated extra HTTP(S) origins allowed to receive OAuth tokens |
-| `TRUSTED_PROXIES` | Comma-separated trusted reverse-proxy IP addresses |
 
 Auth and Wallora return configuration errors when their generic project is not
 configured. Luma uses its separate project. User-scoped writes forward the
-validated user's bearer token, preserving Supabase row-level security. Game
-publishing instead uses the dedicated Luma service key after validating the
-user and explicitly enforcing ownership, matching the website's server-side
-publishing contract.
+validated user's bearer token, preserving Supabase row-level security.
 
 ## Compatible routes
 
@@ -99,7 +91,6 @@ and camelCase JSON field names are retained. Static images still use `/assets/`.
 | Discovery/health | `/`, `/v1`, `/v2`, `/v1/health`, `/v2/health` |
 | Auth (both versions) | `/v1/auth/*`, `/v2/auth/*`: config, login (GET/POST/provider), logout, me, callback (GET/POST), linked-accounts, link-account, unlink |
 | Wallora (both versions) | `/v1/wallora/wallpapers`, `/v2/wallora/wallpapers`: list/create, details, purchase |
-
 | Luma apps | `/v2/lumastore/apps`, `/v2/lumastore/apps/{id}`, `/v2/lumastore/developers/{id}` |
 | Luma ratings/reviews | `/v2/lumastore/apps/{id}/ratings`, `/reviews`, `/rating/me` (GET/PUT/DELETE), `/v2/lumastore/ratings/me` |
 | Luma favorites | `/v2/lumastore/favorites/me`, `/v2/lumastore/apps/{id}/favorite/me` (GET/PUT/DELETE) |
@@ -154,71 +145,9 @@ Read the real `identity_id` from Supabase identities for unlinking. Old `acct_*`
 identifiers are no longer supported. The former in-memory records were not
 verified Supabase identities and are not migrated or persisted.
 
-## Luma Store Games
-
-The API uses the website's current `public.games` catalog, including **browser**,
-**mobile**, and **desktop** games. It does not use the browser-only compatibility
-view. The existing Games migrations from
-[FreetimeMaker/Luma-Store-Website](https://github.com/FreetimeMaker/Luma-Store-Website)
-must already be applied to the Luma Store Supabase project; this API adds no SQL
-file or schema change.
-
-| Method | Endpoint | Result |
-| --- | --- | --- |
-| GET | `/v2/lumastore/games` | `{ "games": [...] }`, published games only |
-| GET | `/v2/lumastore/games/{id}` | `{ "game": {...} }`, or 404 for missing/unpublished games |
-| POST | `/v2/lumastore/games` | Create, or update an owned game when `id` is supplied |
-
-The `/api/v2/lumastore/games` alias works too. Listing supports optional `id`
-(UUID), `platform` (`browser`, `mobile`, `desktop`), `category` (`arcade`,
-`puzzle`, `action`, `strategy`, `sports`, `other`), `search` (title/description,
-maximum 200 characters), `limit` (1–100, default 100), and `offset` (nonnegative,
-default 0). Ordering is `created_at DESC, id ASC`. A supplied `status` never
-exposes drafts; public reads always filter `published` and need no service key.
-
-```text
-GET /v2/lumastore/games?platform=desktop&category=puzzle&limit=20&offset=0
-```
-
-POST requires `Authorization: Bearer <Luma Supabase access token>` and the
-server's `LUMASTORE_SUPABASE_SERVICE_ROLE_KEY`. Editable fields match the website:
-`id` (optional update target), `title`, `description`, `instructions`, `category`,
-`platform` (defaults to `browser`), `status` (`draft` or `published`), `play_url`,
-`download_url`, `cover_url`, and `source_url`. Text fields are required; title is
-limited to 120 Unicode characters and description/instructions to 5000 each.
-
-```json
-{
-    "title": "My Game",
-    "description": "A short description of the game.",
-    "instructions": "Use the arrow keys to move.",
-    "category": "arcade",
-    "platform": "browser",
-    "status": "published",
-    "play_url": "https://games.free-time.me/my-game"
-}
-```
-
-Writes are **full replacement**, not partial patches; omitted optional URLs
-become null. Browser games require a public HTTPS `play_url` and cannot have a
-`download_url`. Mobile/desktop games use only `download_url`, required when
-published and optional for drafts. Cover/source URLs are optional public HTTPS
-URLs. Local/private-host names, literal IPs, credentials, unsafe ports and the
-API's own origin are rejected. This is syntactic validation, not DNS validation;
-the backend never fetches game URLs.
-
-Ownership is always derived from the validated session. Read-only/unknown fields
-such as `developer_id` are rejected, and updates match both ID and developer.
-There is no upsert that could replace another developer's game. Creation returns
-201, updates 200, inaccessible updates/details 404, invalid input 400, invalid
-sessions 401, and missing publishing configuration 503. Internal database errors
-are sanitized. Gameplay service tables (achievements, saves, economy, analytics,
-notifications, Live Ops, account links and leaderboards) are not exposed by these
-catalog endpoints.
-
 ## Public API cache
 
-Successful public JSON reads for Luma apps, games, developers, ratings, and
+Successful public JSON reads for Luma apps, developers, ratings, and
 reviews are cacheable for 15 seconds in the browser and 60 seconds on
 Vercel's CDN. CDN hits avoid invoking the Express function. Requests with an
 Authorization header, responses with session cookies, errors, personal routes,
@@ -311,4 +240,4 @@ clients receive stored translations after successful synchronization.
 npm test
 ```
 
-The tests cover metadata, webhooks, and games without writing to Supabase.
+The tests cover metadata, webhooks, app platforms, public caching, and routing without writing to Supabase.
